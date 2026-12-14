@@ -1403,6 +1403,16 @@ const offeredSlots = new Map();
 
 // Онлайн-запис лише на повністю вільні дні майстра (без жодного замовлення/запису).
 // Щоб повернути кілька авто на день (напр. Вадос — 2), поставте в Render ONLY_FREE_DAYS=false.
+// Неробочі дні (свята) — на них онлайн-запис не пропонуємо.
+// Формат: YYYY-MM-DD або діапазон YYYY-MM-DD..YYYY-MM-DD через кому. Можна змінити змінною CLOSED_DATES у Render.
+const CLOSED_DATES = String(process.env.CLOSED_DATES || "2026-12-25..2027-01-03");
+function isClosedDay(y, m, d) {
+  const key = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return CLOSED_DATES.split(",").map((x) => x.trim()).filter(Boolean).some((part) => {
+    const [a, b] = part.split("..");
+    return b ? key >= a && key <= b : key === a;
+  });
+}
 const ONLY_FREE_DAYS = String(process.env.ONLY_FREE_DAYS || "true").toLowerCase() !== "false";
 async function findFreeSlots(userId, serviceKey, maxResults = 4) {
   const svc = BOOKING_SERVICES[serviceKey];
@@ -1418,6 +1428,7 @@ async function findFreeSlots(userId, serviceKey, maxResults = 4) {
   for (let i = 1; i <= BOOKING_DAYS_AHEAD && result.length < maxResults; i++) {
     const p = kyivParts(new Date(now.getTime() + i * 24 * 3600 * 1000));
     if (!WORK_DAYS.includes(p.wd)) continue;
+    if (isClosedDay(p.y, p.m, p.d)) continue; // свята / неробочі дні
     // Місткість майстра на день = кількість вікон послуги (напр. 2 авто на день).
     // День зайнятий, якщо в майстра вже стільки робіт (замовлень/записів), скільки вікон.
     const dayStart = kyivToDate(p.y, p.m, p.d, WORK_START);
@@ -1615,6 +1626,9 @@ async function bookSlot(userId, input, source) {
   const svcDef = BOOKING_SERVICES[slot.serviceKey];
   const svcCap = ONLY_FREE_DAYS ? 1 : svcDef.capacity || svcDef.slots.length;
   const sp = kyivParts(start);
+  if (isClosedDay(sp.y, sp.m, sp.d)) {
+    return { ok: false, error: "Цей день неробочий (свята). Виклич find_free_slots ще раз і запропонуй інші дні." };
+  }
   const dS = kyivToDate(sp.y, sp.m, sp.d, WORK_START);
   const dE = kyivToDate(sp.y, sp.m, sp.d, WORK_END);
   const dayJobs = bookings.filter(
